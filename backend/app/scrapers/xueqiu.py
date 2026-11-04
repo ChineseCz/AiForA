@@ -338,6 +338,10 @@ def crawl_user(ctx, user: str, since=None, until=None) -> tuple[str, str, int, i
         pg = 2
         duplicate_pages = 0
         while pg <= page_cap:
+            # The profile page loads page 1 itself. Pause before the first
+            # explicit timeline request as well as between later pages.
+            if pg == 2:
+                _timeline_backoff(page, random.uniform(8.0, 14.0))
             raw, status = fetch_timeline_in_page(page, uid, pg)
             if status == "blocked":
                 blocked += 1
