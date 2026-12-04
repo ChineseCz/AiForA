@@ -330,7 +330,7 @@ async def _run_expression_combination_uncached(session: AsyncSession, buy_strate
                 FROM stock_daily
                 WHERE code = ANY(:codes)
                   AND trade_date >= :start
-                  AND (:end IS NULL OR trade_date <= :end)
+                  AND (CAST(:end AS varchar) IS NULL OR trade_date <= :end)
                   AND close > 0
                 ORDER BY trade_date, code
             """),
@@ -471,7 +471,7 @@ async def _run_expression_combination_uncached(session: AsyncSession, buy_strate
     benchmark = (await session.execute(text("""
         SELECT trade_date, close FROM index_daily
         WHERE code='sh000300' AND trade_date >= :start
-          AND (:end IS NULL OR trade_date <= :end)
+          AND (CAST(:end AS varchar) IS NULL OR trade_date <= :end)
         ORDER BY trade_date
     """), {"start": start, "end": end})).mappings().all()
     benchmark_return = None
@@ -525,7 +525,7 @@ async def run_expression_combination(session: AsyncSession, *args, **kwargs) -> 
     source = (await session.execute(text("""
         SELECT COUNT(*) AS row_count, MAX(trade_date) AS latest_date, MAX(fetched_at) AS latest_fetch
         FROM stock_daily
-        WHERE trade_date >= :start AND (:end IS NULL OR trade_date <= :end)
+        WHERE trade_date >= :start AND (CAST(:end AS varchar) IS NULL OR trade_date <= :end)
     """), {"start": history_start, "end": end})).mappings().one()
     data_signature = f"{source['row_count']}:{source['latest_date']}:{source['latest_fetch']}"
     cached = (await session.execute(text("""

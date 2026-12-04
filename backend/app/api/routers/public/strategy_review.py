@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, Query, HTTPException
+from kombu.exceptions import OperationalError
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -62,7 +63,11 @@ async def api_start_strategy_combination(body: dict):
     if jobs.is_running("strategy_combination"):
         return {"started": False, "running": True}
     job_id = jobs.create_job("strategy_combination", "手动组合策略回测", params)
-    task_strategy_combination.delay(params, job_id=job_id)
+    try:
+        task_strategy_combination.delay(params, job_id=job_id)
+    except OperationalError as exc:
+        jobs.finish_job(job_id, "回测任务未能加入队列")
+        raise HTTPException(503, "暂时无法启动回测，请稍后重试") from exc
     return {"started": True, "running": True, "job_id": job_id}
 
 

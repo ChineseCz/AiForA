@@ -42,10 +42,16 @@ export const useStrategyCombination = (params?: { buy_strategies?: string; sell_
   });
 
 export const useStartStrategyCombination = () => useMutation({ mutationFn: (body: Record<string, unknown>) => post<{ started: boolean; running: boolean; job_id?: number }>("/api/strategy-review/combination/run", body) });
-export const useStrategyCombinationStatus = (polling: boolean, refreshKey = 0) => useQuery({
-  queryKey: ["strategy_combination_status", refreshKey],
+export const useStrategyCombinationStatus = (jobId?: number) => useQuery({
+  queryKey: ["strategy_combination_status", jobId],
   queryFn: () => get<StrategyCombinationJobStatus>("/api/strategy-review/combination/status"),
-  refetchInterval: polling ? 1500 : false,
+  refetchInterval: ({ state }) => {
+    const status = state.data;
+    if (jobId != null && (status?.job_id ?? 0) > jobId) return false;
+    if (status?.running) return 1500;
+    if (jobId != null && (status?.job_id ?? 0) < jobId && !state.error) return 1500;
+    return false;
+  },
 });
 
 export const useSavedStrategyCombinations = (enabled = true) =>

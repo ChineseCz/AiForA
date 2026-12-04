@@ -48,7 +48,8 @@ class _JobLogWriter:
 
 
 @contextmanager
-def job_run(kind: str, source: str = "手动", invalidate_cache: bool = False, job_id: int | None = None):
+def job_run(kind: str, source: str = "手动", invalidate_cache: bool = False, job_id: int | None = None,
+            *, raise_on_error: bool = False):
     """创建（或复用）job_runs 记录，捕获期间 stdout 到日志，异常记 error，结束收尾。
 
     invalidate_cache=True 时（数据同步类任务），成功后 bump dataver 使读缓存失效。
@@ -75,6 +76,8 @@ def job_run(kind: str, source: str = "手动", invalidate_cache: bool = False, j
                 send_crawl_failure_email(settings.crawl_failure_email, error, source)
             except Exception:
                 pass
+        if error and raise_on_error:
+            raise
     finally:
         writer.flush_db()
         sys.stdout = old

@@ -55,8 +55,7 @@ export default function StrategyReview() {
   const [period, setPeriod] = useState("1y");
   const [customStart, setCustomStart] = useState(dayjs().subtract(1, "year"));
   const [customEnd, setCustomEnd] = useState(dayjs());
-  const [runStarted, setRunStarted] = useState(false);
-  const [statusRefreshKey, setStatusRefreshKey] = useState(0);
+  const [backtestJobId, setBacktestJobId] = useState<number>();
   const { loggedIn, isGuest } = useVisitorAuth();
   const periodStart = period === "1w" ? dayjs().subtract(1, "week").format("YYYY-MM-DD") : period === "1m" ? dayjs().subtract(1, "month").format("YYYY-MM-DD") : period === "3m" ? dayjs().subtract(3, "month").format("YYYY-MM-DD") : period === "6m" ? dayjs().subtract(6, "month").format("YYYY-MM-DD") : period === "custom" ? customStart.format("YYYY-MM-DD") : dayjs().subtract(1, "year").format("YYYY-MM-DD");
   const periodEnd = period === "custom" ? customEnd.format("YYYY-MM-DD") : dayjs().format("YYYY-MM-DD");
@@ -72,9 +71,35 @@ export default function StrategyReview() {
     start: periodStart, end: periodEnd,
   };
   const startCombination = useStartStrategyCombination();
-  const { data: combinationStatus } = useStrategyCombinationStatus(runStarted, statusRefreshKey);
-  const combination = combinationStatus?.parameters?.result;
-  const combinationLoading = startCombination.isPending || runStarted || combinationStatus?.running === true;
+  const statusQuery = useStrategyCombinationStatus(backtestJobId);
+  const latestStatus = statusQuery.data;
+  const combinationStatus = backtestJobId == null || latestStatus?.job_id === backtestJobId ? latestStatus : undefined;
+  const superseded = backtestJobId != null && (latestStatus?.job_id ?? 0) > backtestJobId;
+  const awaitingStatus = backtestJobId != null && !combinationStatus && !superseded && !statusQuery.isError;
+  const combination = combinationStatus?.status === "success" ? combinationStatus.parameters?.result : undefined;
+  const combinationLoading = startCombination.isPending || awaitingStatus || combinationStatus?.running === true;
+
+  const startBacktest = () => {
+    startCombination.mutate({
+      ...executionConfig,
+      buy_strategies: buyStrategies.join(","),
+      sell_strategies: sellStrategies.join(","),
+      buy_operator: buyOperator,
+      sell_operator: sellOperator,
+      limit: 500,
+    }, {
+      onSuccess: ({ job_id, started, running }) => {
+        if (started && job_id != null) {
+          setBacktestJobId(job_id);
+        } else if (running) {
+          setBacktestJobId(undefined);
+          if (backtestJobId == null) void statusQuery.refetch();
+          message.info("已有回测任务运行中");
+        }
+      },
+      onError: () => message.error("无法启动回测，请检查策略选择后重试"),
+    });
+  };
   const { data: saved } = useSavedStrategyCombinations(loggedIn && !isGuest);
   const saveCombination = useSaveStrategyCombination();
   const deleteCombination = useDeleteStrategyCombination();
@@ -165,9 +190,6 @@ export default function StrategyReview() {
     <div className="strategy-control-input">{control}</div>
   </div>;
   useEffect(() => {
-    if (runStarted && combinationStatus && !combinationStatus.running && combinationStatus.status) setRunStarted(false);
-  }, [runStarted, combinationStatus]);
-  useEffect(() => {
     const e = saved?.items?.find((x) => x.id === selectedSavedId)?.buy_expression.execution;
     if (!e) return;
     setTp1Pct(Number(e.take_profit_1_pct) || 10); setTp1Fraction((Number(e.take_profit_1_fraction) || 0.25) * 100);
@@ -217,10 +239,13 @@ export default function StrategyReview() {
       {field("回测周期", <Select value={period} onChange={setPeriod} options={[{ value: "1w", label: "近一周" }, { value: "1m", label: "近一个月" }, { value: "3m", label: "近3个月" }, { value: "6m", label: "近6个月" }, { value: "1y", label: "近1年" }, { value: "custom", label: "自定义" }]} />)}
       {period === "custom" ? field("开始日期", <DatePicker value={customStart} onChange={(v) => v && setCustomStart(v)} />) : null}
       {period === "custom" ? field("结束日期", <DatePicker value={customEnd} onChange={(v) => v && setCustomEnd(v)} />) : null}
-      {field("执行回测", <Button type="primary" loading={combinationLoading} onClick={() => { setRunStarted(true); setStatusRefreshKey((v) => v + 1); startCombination.mutate({ buy_strategies: buyStrategies.join(","), sell_strategies: sellStrategies.join(","), buy_operator: buyOperator, sell_operator: sellOperator, initial_capital: capital, max_positions: maxPositions, ranking, exclude_chinext: excludeChinext, exclude_star: excludeStar, exclude_st: excludeSt, min_change_pct: minChangePct ?? undefined, max_change_pct: maxChangePct ?? undefined, min_total_mv: minTotalMv ?? undefined, max_total_mv: maxTotalMv ?? undefined, take_profit_1_pct: tp1Pct, take_profit_1_fraction: tp1Fraction / 100, take_profit_2_pct: tp2Pct, take_profit_2_fraction: tp2Fraction / 100, take_profit_3_pct: tp3Pct, take_profit_3_fraction: tp3Fraction / 100, start: periodStart, end: periodEnd, limit: 500 }, { onError: () => setRunStarted(false) }); }}>开始回测</Button>)}
+      {field("执行回测", <Button type="primary" loading={combinationLoading} onClick={startBacktest}>开始回测</Button>)}
       {saved?.items?.length ? <div className="strategy-control-info"><Space><Typography.Text>邮件信号提醒</Typography.Text><Switch checked={!!saved.items.find((x) => x.id === alertCombinationId)?.alerts_enabled} disabled={alertCombinationId == null} loading={setStrategyAlert.isPending} onChange={(enabled) => { if (alertCombinationId != null) setStrategyAlert.mutate({ id: alertCombinationId, enabled }); }} /><Typography.Text type="secondary">收盘后扫描真实自选股</Typography.Text></Space></div> : null}
       {saved?.items?.length ? field("提醒策略", <Select value={alertCombinationId ?? undefined} placeholder="选择策略" options={saved.items.map((x) => ({ value: x.id, label: x.name }))} onChange={setAlertCombinationId} />) : null}
-      {runStarted && combinationStatus?.progress?.message ? <div className="strategy-control-info">{combinationStatus.progress.message}</div> : null}
+      {awaitingStatus || combinationStatus?.running ? <div className="strategy-control-info">{combinationStatus?.progress?.message || "回测任务已提交，等待处理…"}</div> : null}
+      {combinationStatus?.status === "error" ? <Typography.Text type="danger" role="alert">回测失败，请重试（任务 {combinationStatus.job_id}）</Typography.Text> : null}
+      {superseded ? <Typography.Text type="secondary">已有更新的回测任务，请重新运行以查看本次参数的结果。</Typography.Text> : null}
+      {statusQuery.isError ? <Typography.Text type="danger" role="alert">暂时无法读取回测状态，请刷新重试。</Typography.Text> : null}
       {combination ? <div className="strategy-control-info"><Tag color="blue">交易 {combination.summary.total_trades} 笔 · 胜率 {combination.summary.win_rate == null ? "-" : `${combination.summary.win_rate}%`} · 平均收益 {pct(combination.summary.avg_return_pct)}</Tag></div> : null}
       {field("组合名称", <Input value={saveName} onChange={(e) => setSaveName(e.target.value)} placeholder="输入名称" />)}
       {field("保存操作", <Button loading={saveCombination.isPending} onClick={() => {
